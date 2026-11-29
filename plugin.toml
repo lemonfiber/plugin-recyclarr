@@ -3,7 +3,7 @@ schema_version = 1
 [plugin]
 id          = "recyclarr"
 name        = "Recyclarr"
-version     = "1.0.0"
+version     = "0.18.0"
 description = "Keeps quality settings in line with community guidance"
 without_it  = "Tune quality profiles by hand"
 upstream    = "https://github.com/recyclarr/recyclarr"
