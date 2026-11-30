@@ -14,8 +14,8 @@ forms       = ["auto", "full"]
 id          = "recyclarr"
 name        = "Recyclarr"
 image       = "ghcr.io/recyclarr/recyclarr"
-digest      = "sha256:9c6c74d52cfc6f740a5a3624aa83867e171bb70b90453ddb7a4048b8c80445f9"
-tag         = "8.7.3"
+digest      = "sha256:3e9c41b9ec29bbf65fe846864058730d321a21f7695d8c0d9437b73e34d50ad9"
+tag         = "8.8.1"
 health      = { kind = "container" }
 criticality = "enhancing"
 memory_mib  = 100
@@ -49,7 +49,7 @@ id      = "recyclarr.version"
 service = "recyclarr"
 title   = "Recyclarr's own program says which release it is"
 run     = { args = ["--version"] }
-expect  = { exit = 0, stdout_starts_with = "v8.7.3 (" }
+expect  = { exit = 0, stdout_starts_with = "v8.8.1 (" }
 fixture = "recordings/recyclarr/version.json"
 why     = """
 Recyclarr answers nothing over a port: it runs its sync on its own schedule
