@@ -20,7 +20,17 @@ impl Guidance {
     pub const fn path(self) -> &'static str {
         self.0
     }
+
+    /// The directory beneath Recyclarr's configuration directory the file sits in, and
+    /// its name there.
+    #[must_use]
+    pub fn within(self) -> Option<(&'static str, &'static str)> {
+        self.0.strip_prefix(WITHIN)?.split_once('/')
+    }
 }
+
+/// Where Recyclarr's configuration directory is, inside its container.
+const WITHIN: &str = "/config/";
 
 /// What a preset asks the guides for, for the curator of `kind`.
 ///

@@ -1,0 +1,10 @@
+{
+  "recorded_from": "ghcr.io/recyclarr/recyclarr@sha256:3e9c41b9ec29bbf65fe846864058730d321a21f7695d8c0d9437b73e34d50ad9",
+  "note": "The Balanced television preset asked over Recyclarr's starting files, where no guides are cloned: the catalogue is answered unreadable, as the guides' metadata file is not there.",
+  "request": {"method": "POST", "path": "/lemonfiber/quality.sync/v1/intended", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": {"catalogue": "unreadable", "why": "the guides' metadata.json is not there"}
+  }
+}
