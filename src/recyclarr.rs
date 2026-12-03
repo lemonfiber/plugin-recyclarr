@@ -9,8 +9,9 @@
 //! of the rest, so one whose digest no longer holds, that is not the one the plugin
 //! ships and not one the core wrote before this adapter did, is someone's own: it is
 //! named in the refusal and never written over. The presets applied are kept beside it.
-//! Recyclarr reads its configuration when it starts, so a preset applied is in force on a
-//! restart, which the core then makes.
+//! Recyclarr runs its sync at the times its schedule names and reads its configuration
+//! when it starts, so a preset applied is in force on its next run, which a restart owes
+//! it.
 
 pub mod catalogue;
 pub mod guidance;
