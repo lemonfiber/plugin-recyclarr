@@ -495,6 +495,18 @@ async fn guides_that_cannot_be_read_are_answered_unreadable_with_why() {
         "resources/trash-guides/git/official/docs/json/sonarr/cf/broken.json",
         "{",
     );
+    let broken_profile = guided("broken-profile-guide");
+    put(
+        &broken_profile,
+        "resources/trash-guides/git/official/docs/json/sonarr/quality-profiles/broken.json",
+        "{",
+    );
+    let broken_group = guided("broken-group-guide");
+    put(
+        &broken_group,
+        "resources/trash-guides/git/official/docs/json/sonarr/cf-groups/broken.json",
+        "{",
+    );
     let unnamed = guided("unnamed-guide");
     put(
         &unnamed,
@@ -532,6 +544,12 @@ async fn guides_that_cannot_be_read_are_answered_unreadable_with_why() {
     assert!(why(&broken)
         .await
         .starts_with("docs/json/sonarr/cf/broken.json is not a guide file"));
+    assert!(why(&broken_profile)
+        .await
+        .starts_with("docs/json/sonarr/quality-profiles/broken.json is not a guide file"));
+    assert!(why(&broken_group)
+        .await
+        .starts_with("docs/json/sonarr/cf-groups/broken.json is not a guide file"));
     assert_eq!(
         why(&unnamed).await,
         "the guides' metadata.json names no sonarr"
