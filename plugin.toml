@@ -57,6 +57,21 @@ release it was built from, which says the pinned image is Recyclarr at the
 release this manifest names.
 """
 
+[[proof]]
+id      = "recyclarr.sync"
+service = "recyclarr"
+title   = "Recyclarr's own program still takes the sync it is run with"
+run     = { args = ["sync", "--help"] }
+expect  = { exit = 0, stdout_starts_with = "DESCRIPTION:\nSync the guide to services\n" }
+fixture = "recordings/recyclarr/sync.json"
+why     = """
+The service runs Recyclarr with `sync` at the times its schedule names. Asked
+for the help of that command, the pinned program describes it and exits zero,
+which says the image still takes the arguments this manifest runs it with; a
+release that drops or renames the command fails here rather than at its first
+scheduled run.
+"""
+
 [[ask]]
 service    = "recyclarr"
 capability = "library.curate"
