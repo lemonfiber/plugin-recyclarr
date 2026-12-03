@@ -256,14 +256,14 @@ impl Recyclarr {
 
 impl Recyclarr {
     /// Every guide file of the kind each of `paths` holds, in it or in any directory
-    /// beneath it as Recyclarr reads them, read as `T`; refused where one of `paths` holds
-    /// more than `most` directories.
-    async fn guide_files<T: serde::de::DeserializeOwned>(
+    /// beneath it as Recyclarr reads them, by where it is shown and what it holds; refused
+    /// where one of `paths` holds more than `most` directories.
+    async fn guide_files(
         root: &Shared,
         paths: &[String],
         held: &mut usize,
         most: usize,
-    ) -> Result<Vec<T>, String> {
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
         let mut read = Vec::new();
         for path in paths {
             let top = beneath(
@@ -293,9 +293,7 @@ impl Recyclarr {
                             "the guides are larger than the {LARGEST_GUIDES} bytes read"
                         ));
                     }
-                    read.push(serde_json::from_slice(&bytes).map_err(|why| {
-                        format!("{shown}/{} is not a guide file: {why}", name.as_str())
-                    })?);
+                    read.push((format!("{shown}/{}", name.as_str()), bytes));
                 }
                 let within = directory
                     .directories()
@@ -308,6 +306,19 @@ impl Recyclarr {
             }
         }
         Ok(read)
+    }
+
+    /// Each of `files` read as `T`, refused naming the first that is not one.
+    fn guides_as<T: serde::de::DeserializeOwned>(
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<Vec<T>, String> {
+        files
+            .into_iter()
+            .map(|(shown, bytes)| {
+                serde_json::from_slice(&bytes)
+                    .map_err(|why| format!("{shown} is not a guide file: {why}"))
+            })
+            .collect()
     }
 
     /// The guides Recyclarr syncs the curator of `which` from, as its clone holds them.
@@ -326,27 +337,33 @@ impl Recyclarr {
             .ok_or_else(|| format!("the guides' {METADATA} names no {}", section(which)))?;
         let mut held = 0;
         Ok(Guide {
-            profiles: Self::guide_files(
-                &root,
-                &paths.quality_profiles,
-                &mut held,
-                MOST_GUIDE_DIRECTORIES,
-            )
-            .await?,
-            formats: Self::guide_files(
-                &root,
-                &paths.custom_formats,
-                &mut held,
-                MOST_GUIDE_DIRECTORIES,
-            )
-            .await?,
-            groups: Self::guide_files(
-                &root,
-                &paths.custom_format_groups,
-                &mut held,
-                MOST_GUIDE_DIRECTORIES,
-            )
-            .await?,
+            profiles: Self::guides_as(
+                Self::guide_files(
+                    &root,
+                    &paths.quality_profiles,
+                    &mut held,
+                    MOST_GUIDE_DIRECTORIES,
+                )
+                .await?,
+            )?,
+            formats: Self::guides_as(
+                Self::guide_files(
+                    &root,
+                    &paths.custom_formats,
+                    &mut held,
+                    MOST_GUIDE_DIRECTORIES,
+                )
+                .await?,
+            )?,
+            groups: Self::guides_as(
+                Self::guide_files(
+                    &root,
+                    &paths.custom_format_groups,
+                    &mut held,
+                    MOST_GUIDE_DIRECTORIES,
+                )
+                .await?,
+            )?,
         })
     }
 

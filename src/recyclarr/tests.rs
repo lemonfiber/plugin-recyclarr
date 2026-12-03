@@ -7,7 +7,6 @@ use lemonfiber_ports::service::{
     Applied, Catalogued, Failure, FormatScore, Intended, IntendedProfile, Profiled, Syncing as _,
 };
 
-use super::catalogue::GuideFormat;
 use super::guidance::rewrite;
 use super::{Recyclarr, CONFIGURATION, CORE_SHIPPED, LARGEST_EDIT, PRESETS, SECRETS, SHIPPED};
 
@@ -621,7 +620,7 @@ async fn guides_grown_past_what_is_read_are_answered_unreadable() {
     );
     let mut held = super::LARGEST_GUIDES;
 
-    let read = Recyclarr::guide_files::<GuideFormat>(
+    let read = Recyclarr::guide_files(
         &root,
         &["docs/json/sonarr/cf".to_owned()],
         &mut held,
@@ -679,13 +678,7 @@ async fn guides_holding_more_directories_than_are_walked_are_answered_unreadable
         &directory.0.join("resources/trash-guides/git/official"),
     );
 
-    let read = Recyclarr::guide_files::<GuideFormat>(
-        &root,
-        &["docs/json/sonarr/cf".to_owned()],
-        &mut 0,
-        1,
-    )
-    .await;
+    let read = Recyclarr::guide_files(&root, &["docs/json/sonarr/cf".to_owned()], &mut 0, 1).await;
 
     assert_eq!(
         read.err(),
