@@ -7,6 +7,12 @@
       "kind": "proof",
       "outcome": "passed",
       "detail": ""
+    },
+    {
+      "id": "recyclarr.sync",
+      "kind": "proof",
+      "outcome": "passed",
+      "detail": ""
     }
   ]
 }
