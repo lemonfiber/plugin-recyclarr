@@ -3,12 +3,14 @@ use std::path::{Path, PathBuf};
 
 use lemonfiber_ports::media::preset::Preset;
 use lemonfiber_ports::media::Kind;
-use lemonfiber_ports::service::{Applied, Failure, Profiled, Syncing as _};
+use lemonfiber_ports::service::{
+    Applied, Catalogued, Failure, FormatScore, Intended, IntendedProfile, Profiled, Syncing as _,
+};
 
 use super::guidance::rewrite;
 use super::{Recyclarr, CONFIGURATION, CORE_SHIPPED, LARGEST_EDIT, PRESETS, SECRETS, SHIPPED};
 
-const KEY: &str = "0123456789abcdef0123456789abcdef";
+const KEY: &str = "curatorkey";
 
 /// A configuration directory of its own, removed when dropped.
 struct Directory(PathBuf);
@@ -365,4 +367,327 @@ fn every_secret_the_shipped_configuration_names_is_shipped_blank() {
             "{name}"
         );
     }
+}
+
+/// Write `contents` at `path` beneath `directory`, with every directory on the way.
+fn put(directory: &Directory, path: &str, contents: &str) {
+    let at = directory.0.join(path);
+    if let Some(parent) = at.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(at, contents);
+}
+
+/// A configuration directory holding the shipped configuration, the include the
+/// Balanced television preset names, and guides for it.
+fn guided(name: &str) -> Directory {
+    let directory = Directory::holding(name, SHIPPED);
+    put(
+        &directory,
+        "includes/sonarr-web-1080p.yml",
+        "quality_profiles:\n  - trash_id: p1\ncustom_format_groups:\n  add:\n    - trash_id: g1\n",
+    );
+    let guides = "resources/trash-guides/git/official";
+    put(
+        &directory,
+        &format!("{guides}/metadata.json"),
+        r#"{"json_paths": {"sonarr": {"custom_formats": ["docs/json/sonarr/cf"],
+            "quality_profiles": ["docs/json/sonarr/quality-profiles"],
+            "custom_format_groups": ["docs/json/sonarr/cf-groups"]}}}"#,
+    );
+    put(
+        &directory,
+        &format!("{guides}/docs/json/sonarr/quality-profiles/web-1080p.json"),
+        r#"{"trash_id": "p1", "name": "WEB-1080p", "minFormatScore": 0,
+            "cutoffFormatScore": 10000, "formatItems": {"Repack": "f1"}}"#,
+    );
+    put(
+        &directory,
+        &format!("{guides}/docs/json/sonarr/cf/repack.json"),
+        r#"{"trash_id": "f1", "name": "Repack", "trash_scores": {"default": 5}}"#,
+    );
+    put(
+        &directory,
+        &format!("{guides}/docs/json/sonarr/cf/lq.json"),
+        r#"{"trash_id": "f2", "name": "LQ", "trash_scores": {"default": -10000}}"#,
+    );
+    put(
+        &directory,
+        &format!("{guides}/docs/json/sonarr/cf/README.md"),
+        "not a guide",
+    );
+    put(
+        &directory,
+        &format!("{guides}/docs/json/sonarr/cf-groups/unwanted.json"),
+        r#"{"trash_id": "g1", "name": "Unwanted", "custom_formats":
+            [{"trash_id": "f2", "required": true}],
+            "quality_profiles": {"include": {"WEB-1080p": "p1"}}}"#,
+    );
+    directory
+}
+
+#[test]
+fn a_curators_state_is_named_as_recyclarr_names_it() {
+    assert_eq!(super::state_name("http://sonarr:8989"), "baa8de56199cb645");
+    assert_eq!(super::state_name("http://radarr:7878"), "7de96ad84fa57af3");
+}
+
+#[tokio::test]
+async fn intended_is_what_the_guides_give_the_presets_include_and_when_the_sync_last_ran() {
+    let directory = guided("intended");
+    let recyclarr = Recyclarr::at(&directory.0);
+    let asked = profiled(Kind::Tv, Preset::Balanced);
+    let never = recyclarr.intended(&asked).await;
+    put(
+        &directory,
+        "state/sonarr/7de96ad84fa57af3/quality-profile-mappings.json",
+        "{}",
+    );
+    let synced = std::fs::metadata(
+        directory
+            .0
+            .join("state/sonarr/7de96ad84fa57af3/quality-profile-mappings.json"),
+    )
+    .and_then(|held| held.modified())
+    .ok()
+    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+    .and_then(|since| i64::try_from(since.as_secs()).ok());
+
+    let ran = recyclarr.intended(&asked).await;
+
+    let expected = |ran| Catalogued::Read {
+        intended: Intended {
+            formats: vec!["LQ".to_owned(), "Repack".to_owned()],
+            profiles: vec![IntendedProfile {
+                name: "WEB-1080p".to_owned(),
+                minimum: 0,
+                cutoff: 10000,
+                scores: vec![
+                    FormatScore {
+                        format: "LQ".to_owned(),
+                        score: -10000,
+                    },
+                    FormatScore {
+                        format: "Repack".to_owned(),
+                        score: 5,
+                    },
+                ],
+            }],
+            ran,
+        },
+    };
+    assert_eq!(never.ok(), Some(expected(None)));
+    assert!(synced.is_some());
+    assert_eq!(ran.ok(), Some(expected(synced)));
+}
+
+#[tokio::test]
+async fn guides_that_cannot_be_read_are_answered_unreadable_with_why() {
+    let missing = Directory::holding("no-guides", SHIPPED);
+    put(
+        &missing,
+        "includes/sonarr-web-1080p.yml",
+        "quality_profiles:\n  - trash_id: p1\n",
+    );
+    let broken = guided("broken-guide");
+    put(
+        &broken,
+        "resources/trash-guides/git/official/docs/json/sonarr/cf/broken.json",
+        "{",
+    );
+    let unnamed = guided("unnamed-guide");
+    put(
+        &unnamed,
+        "resources/trash-guides/git/official/metadata.json",
+        r#"{"json_paths": {}}"#,
+    );
+    let unparsed = guided("unparsed-metadata");
+    put(
+        &unparsed,
+        "resources/trash-guides/git/official/metadata.json",
+        "[",
+    );
+    let unknown = guided("unknown-profile");
+    put(
+        &unknown,
+        "includes/sonarr-web-1080p.yml",
+        "quality_profiles:\n  - trash_id: p-gone\n",
+    );
+    let asked = profiled(Kind::Tv, Preset::Balanced);
+
+    let why = |directory: &Directory| {
+        let recyclarr = Recyclarr::at(&directory.0);
+        let asked = asked.clone();
+        async move {
+            match recyclarr.intended(&asked).await {
+                Ok(Catalogued::Unreadable { why }) => why,
+                other => format!("{other:?}"),
+            }
+        }
+    };
+    assert_eq!(
+        why(&missing).await,
+        "the guides' metadata.json is not there"
+    );
+    assert!(why(&broken)
+        .await
+        .starts_with("docs/json/sonarr/cf/broken.json is not a guide file"));
+    assert_eq!(
+        why(&unnamed).await,
+        "the guides' metadata.json names no sonarr"
+    );
+    assert!(why(&unparsed)
+        .await
+        .starts_with("the guides' metadata.json is not read"));
+    assert_eq!(
+        why(&unknown).await,
+        "the guides hold no quality profile p-gone"
+    );
+}
+
+#[tokio::test]
+async fn intended_is_refused_where_recyclarr_reads_what_the_answer_would_leave_out() {
+    let asked = profiled(Kind::Tv, Preset::Balanced);
+    let refusal = |directory: &Directory| {
+        let recyclarr = Recyclarr::at(&directory.0);
+        let asked = asked.clone();
+        async move {
+            match recyclarr.intended(&asked).await {
+                Err(Failure::Refused { detail, .. }) => detail,
+                other => format!("{other:?}"),
+            }
+        }
+    };
+    let other_config = guided("other-config");
+    put(&other_config, "configs/mine.yaml", "sonarr: {}\n");
+    put(&other_config, "configs/notes.txt", "kept");
+    let providers = guided("providers");
+    put(
+        &providers,
+        "settings.yml",
+        "# resource_providers: commented\nresource_providers:\n  - name: mine\n",
+    );
+    let edited_include = guided("edited-include");
+    put(
+        &edited_include,
+        "includes/sonarr-web-1080p.yml",
+        "custom_formats:\n  - trash_ids:\n      - f1\n",
+    );
+    let no_include = guided("no-include");
+    let _ = std::fs::remove_file(no_include.0.join("includes/sonarr-web-1080p.yml"));
+    let binary_include = guided("binary-include");
+    let _ = std::fs::write(
+        binary_include.0.join("includes/sonarr-web-1080p.yml"),
+        [0xff, 0xfe],
+    );
+    let by_hand = guided("by-hand");
+    put(&by_hand, CONFIGURATION, "sonarr: {}\n");
+    let commented = guided("commented-settings");
+    put(&commented, "settings.yml", "# resource_providers:\n");
+
+    assert_eq!(
+        refusal(&other_config).await,
+        "configs/mine.yaml configures Recyclarr beside recyclarr.yml"
+    );
+    assert_eq!(
+        refusal(&providers).await,
+        "settings.yml adds guides beside the official ones"
+    );
+    assert_eq!(
+        refusal(&edited_include).await,
+        "includes/sonarr-web-1080p.yml: custom_formats is not read"
+    );
+    assert_eq!(
+        refusal(&no_include).await,
+        "includes/sonarr-web-1080p.yml is not there"
+    );
+    assert_eq!(
+        refusal(&binary_include).await,
+        "includes/sonarr-web-1080p.yml is not text"
+    );
+    assert_eq!(
+        refusal(&by_hand).await,
+        "recyclarr.yml was changed by hand, so it is left as it is"
+    );
+    assert!(Recyclarr::at(&commented.0).intended(&asked).await.is_ok());
+}
+
+#[tokio::test]
+async fn guides_grown_past_what_is_read_are_answered_unreadable() {
+    let directory = guided("large-guides");
+    let root = lemonfiber_adapter_kit::shared::Shared::at(
+        &directory.0.join("resources/trash-guides/git/official"),
+    );
+    let mut held = super::LARGEST_GUIDES;
+
+    let read = Recyclarr::guide_files::<serde_json::Value>(
+        &root,
+        &["docs/json/sonarr/cf".to_owned()],
+        &mut held,
+        super::MOST_GUIDE_DIRECTORIES,
+    )
+    .await;
+
+    assert_eq!(
+        read,
+        Err(format!(
+            "the guides are larger than the {} bytes read",
+            super::LARGEST_GUIDES
+        ))
+    );
+}
+
+#[tokio::test]
+async fn a_guide_file_in_a_directory_beneath_is_read_as_recyclarr_reads_it() {
+    let flat = guided("flat-guides");
+    let nested = guided("nested-guides");
+    let guides = nested
+        .0
+        .join("resources/trash-guides/git/official/docs/json/sonarr");
+    let _ = std::fs::create_dir_all(guides.join("cf-groups/default"));
+    let _ = std::fs::rename(
+        guides.join("cf-groups/unwanted.json"),
+        guides.join("cf-groups/default/unwanted.json"),
+    );
+    let _ = std::fs::create_dir_all(guides.join("cf/unwanted/lq"));
+    let _ = std::fs::rename(
+        guides.join("cf/lq.json"),
+        guides.join("cf/unwanted/lq/lq.json"),
+    );
+    let asked = profiled(Kind::Tv, Preset::Balanced);
+
+    let read = Recyclarr::at(&nested.0).intended(&asked).await;
+
+    assert!(guides.join("cf/unwanted/lq/lq.json").is_file());
+    assert!(matches!(read, Ok(Catalogued::Read { .. })), "{read:?}");
+    assert_eq!(
+        read.ok(),
+        Recyclarr::at(&flat.0).intended(&asked).await.ok()
+    );
+}
+
+#[tokio::test]
+async fn guides_holding_more_directories_than_are_walked_are_answered_unreadable() {
+    let directory = guided("deep-guides");
+    put(
+        &directory,
+        "resources/trash-guides/git/official/docs/json/sonarr/cf/deeper/x.json",
+        "{}",
+    );
+    let root = lemonfiber_adapter_kit::shared::Shared::at(
+        &directory.0.join("resources/trash-guides/git/official"),
+    );
+
+    let read = Recyclarr::guide_files::<serde_json::Value>(
+        &root,
+        &["docs/json/sonarr/cf".to_owned()],
+        &mut 0,
+        1,
+    )
+    .await;
+
+    assert_eq!(
+        read,
+        Err("docs/json/sonarr/cf holds more than 1 directories".to_owned())
+    );
 }

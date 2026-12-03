@@ -12,7 +12,9 @@
 //! Recyclarr reads its configuration when it starts, so a preset applied is in force on a
 //! restart, which the core then makes.
 
+pub mod catalogue;
 pub mod guidance;
+pub mod include;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -21,10 +23,13 @@ use async_trait::async_trait;
 use lemonfiber_adapter_kit::shared::{Shared, SharedName, Unshared};
 use lemonfiber_ports::media::preset::Preset;
 use lemonfiber_ports::media::Kind;
-use lemonfiber_ports::service::{Applied, Edited, Failure, Profiled, Reapplied, Syncing};
+use lemonfiber_ports::service::{
+    Applied, Catalogued, Edited, Failure, Intended, Profiled, Reapplied, Syncing,
+};
 use sha2::{Digest as _, Sha256};
 
-use self::guidance::{guidance, names, pointed, rewrite, section};
+use self::catalogue::{resolved, Guide};
+use self::guidance::{guidance, names, pointed, rewrite, section, INCLUDES};
 
 /// What a failure names Recyclarr as.
 const SERVICE: &str = "Recyclarr";
@@ -63,6 +68,53 @@ const LONGEST_HOST: usize = 253;
 
 /// The largest configuration an edit carries, as the core reads one.
 const LARGEST_EDIT: usize = 64 * 1024;
+
+/// Where Recyclarr keeps its clone of the guides, beneath its configuration directory.
+const GUIDES: [&str; 4] = ["resources", "trash-guides", "git", "official"];
+
+/// The most bytes of guide files read for one curator, so guides grown without bound
+/// are answered unreadable rather than held.
+const LARGEST_GUIDES: usize = 32 * 1024 * 1024;
+
+/// The most directories read beneath one place `metadata.json` names, so guides grown
+/// without bound are answered unreadable rather than walked.
+const MOST_GUIDE_DIRECTORIES: usize = 10_000;
+
+/// The file in the guides naming where each kind of guide file sits.
+const METADATA: &str = "metadata.json";
+
+/// Where Recyclarr keeps what it last synced to each curator, beneath its configuration
+/// directory.
+const STATE: &str = "state";
+
+/// The file Recyclarr writes each time a sync reaches a curator's quality profiles.
+const PROFILES_SYNCED: &str = "quality-profile-mappings.json";
+
+/// The directory every other configuration Recyclarr reads sits in.
+const CONFIGS: &str = "configs";
+
+/// Recyclarr's own settings file.
+const SETTINGS: &str = "settings.yml";
+
+/// The settings key that adds guides beside the official ones.
+const PROVIDERS: &str = "resource_providers:";
+
+/// The FNV-1a 64-bit offset basis and prime Recyclarr names a curator's state by.
+const FNV: (u64, u64) = (0xcbf2_9ce4_8422_2325, 0x0100_0000_01b3);
+
+/// Where each kind of guide file sits, as `metadata.json` names it for one curator.
+#[derive(Debug, serde::Deserialize)]
+struct JsonPaths {
+    custom_formats: Vec<String>,
+    quality_profiles: Vec<String>,
+    custom_format_groups: Vec<String>,
+}
+
+/// What `metadata.json` holds.
+#[derive(Debug, serde::Deserialize)]
+struct Metadata {
+    json_paths: BTreeMap<String, JsonPaths>,
+}
 
 /// What `recyclarr.yml` holds.
 enum Held {
@@ -201,6 +253,144 @@ impl Recyclarr {
     }
 }
 
+impl Recyclarr {
+    /// Every guide file of the kind each of `paths` holds, in it or in any directory
+    /// beneath it as Recyclarr reads them, read as `T`; refused where one of `paths` holds
+    /// more than `most` directories.
+    async fn guide_files<T: serde::de::DeserializeOwned>(
+        root: &Shared,
+        paths: &[String],
+        held: &mut usize,
+        most: usize,
+    ) -> Result<Vec<T>, String> {
+        let mut read = Vec::new();
+        for path in paths {
+            let top = beneath(
+                root.clone(),
+                path.split('/').filter(|step| !step.is_empty()),
+            )
+            .map_err(|why| why.to_string())?;
+            let mut pending = vec![(top, path.clone())];
+            let mut walked = 0;
+            while let Some((directory, shown)) = pending.pop() {
+                walked += 1;
+                if walked > most {
+                    return Err(format!("{path} holds more than {most} directories"));
+                }
+                for name in directory.names().await.map_err(|why| why.to_string())? {
+                    if !extended(&name, &["json"]) {
+                        continue;
+                    }
+                    let bytes = directory
+                        .read(&name)
+                        .await
+                        .map_err(|why| why.to_string())?
+                        .unwrap_or_default();
+                    *held += bytes.len();
+                    if *held > LARGEST_GUIDES {
+                        return Err(format!(
+                            "the guides are larger than the {LARGEST_GUIDES} bytes read"
+                        ));
+                    }
+                    read.push(serde_json::from_slice(&bytes).map_err(|why| {
+                        format!("{shown}/{} is not a guide file: {why}", name.as_str())
+                    })?);
+                }
+                let within = directory
+                    .directories()
+                    .await
+                    .map_err(|why| why.to_string())?;
+                for name in within.into_iter().rev() {
+                    let shown = format!("{shown}/{}", name.as_str());
+                    pending.push((directory.beneath(name), shown));
+                }
+            }
+        }
+        Ok(read)
+    }
+
+    /// The guides Recyclarr syncs the curator of `which` from, as its clone holds them.
+    async fn guide(&self, which: Kind) -> Result<Guide, String> {
+        let root = beneath(Shared::at(&self.directory), GUIDES).map_err(|why| why.to_string())?;
+        let metadata = root
+            .read(&SharedName::new(METADATA).map_err(|why| why.to_string())?)
+            .await
+            .map_err(|why| why.to_string())?
+            .ok_or_else(|| format!("the guides' {METADATA} is not there"))?;
+        let mut metadata: Metadata = serde_json::from_slice(&metadata)
+            .map_err(|why| format!("the guides' {METADATA} is not read: {why}"))?;
+        let paths = metadata
+            .json_paths
+            .remove(section(which))
+            .ok_or_else(|| format!("the guides' {METADATA} names no {}", section(which)))?;
+        let mut held = 0;
+        Ok(Guide {
+            profiles: Self::guide_files(
+                &root,
+                &paths.quality_profiles,
+                &mut held,
+                MOST_GUIDE_DIRECTORIES,
+            )
+            .await?,
+            formats: Self::guide_files(
+                &root,
+                &paths.custom_formats,
+                &mut held,
+                MOST_GUIDE_DIRECTORIES,
+            )
+            .await?,
+            groups: Self::guide_files(
+                &root,
+                &paths.custom_format_groups,
+                &mut held,
+                MOST_GUIDE_DIRECTORIES,
+            )
+            .await?,
+        })
+    }
+
+    /// Refused where Recyclarr reads a configuration or guides beside the ones the
+    /// adapter writes and reads, which the answer would leave out.
+    async fn alone(&self) -> Result<(), Failure> {
+        let settings = self.read(SETTINGS).await?.unwrap_or_default();
+        if settings
+            .lines()
+            .any(|line| line.trim_start().starts_with(PROVIDERS))
+        {
+            return Err(refused(&format!(
+                "{SETTINGS} adds guides beside the official ones"
+            )));
+        }
+        let configs = Shared::at(&self.directory)
+            .beneath(SharedName::new(CONFIGS).map_err(unshared)?)
+            .names()
+            .await
+            .map_err(unshared)?;
+        if let Some(other) = configs.iter().find(|name| extended(name, &["yml", "yaml"])) {
+            return Err(refused(&format!(
+                "{CONFIGS}/{} configures Recyclarr beside {CONFIGURATION}",
+                other.as_str()
+            )));
+        }
+        Ok(())
+    }
+
+    /// When Recyclarr last synced the quality profiles of the curator at `base_url`, in
+    /// whole Unix seconds, or none where it never has.
+    async fn ran(&self, which: Kind, base_url: &str) -> Result<Option<i64>, Failure> {
+        let name = state_name(base_url);
+        let state = beneath(
+            Shared::at(&self.directory),
+            [STATE, section(which), name.as_str()],
+        )
+        .map_err(unshared)?;
+        state
+            .modified(&SharedName::new(PROFILES_SYNCED).map_err(unshared)?)
+            .await
+            .map_err(unshared)
+    }
+}
+
 #[async_trait]
 impl Syncing for Recyclarr {
     async fn apply(&self, profiled: &Profiled) -> Result<Applied, Failure> {
@@ -225,6 +415,36 @@ impl Syncing for Recyclarr {
     async fn edited(&self, profiled: &Profiled) -> Result<Option<Edited>, Failure> {
         let presets = self.presets_kept().await?;
         Ok(over(self.held().await?, profiled, &presets)?.1)
+    }
+
+    async fn intended(&self, profiled: &Profiled) -> Result<Catalogued, Failure> {
+        self.configuration().await?;
+        self.alone().await?;
+        let base_url = address(&profiled.host, profiled.port)?;
+        let (directory, file) = (INCLUDES, guidance(profiled.which, profiled.preset).file());
+        let text = Shared::at(&self.directory)
+            .beneath(SharedName::new(directory).map_err(unshared)?)
+            .read(&SharedName::new(file).map_err(unshared)?)
+            .await
+            .map_err(unshared)?
+            .ok_or_else(|| refused(&format!("{directory}/{file} is not there")))?;
+        let text = String::from_utf8(text)
+            .map_err(|_| refused(&format!("{directory}/{file} is not text")))?;
+        let include =
+            include::read(&text).map_err(|why| refused(&format!("{directory}/{file}: {why}")))?;
+        let ran = self.ran(profiled.which, &base_url).await?;
+        Ok(
+            match self
+                .guide(profiled.which)
+                .await
+                .and_then(|guide| resolved(&include, &guide))
+            {
+                Ok(intended) => Catalogued::Read {
+                    intended: Intended { ran, ..intended },
+                },
+                Err(why) => Catalogued::Unreadable { why },
+            },
+        )
     }
 
     async fn reapply(&self, profiled: &Profiled) -> Result<Reapplied, Failure> {
@@ -312,6 +532,31 @@ fn address(host: &str, port: u16) -> Result<String, Failure> {
             "{host:?} on port {port} is not a curator's address"
         )))
     }
+}
+
+/// Whether `name` ends in one of `extensions`, matched as Recyclarr's file patterns are
+/// on Linux: case and all.
+fn extended(name: &SharedName, extensions: &[&str]) -> bool {
+    Path::new(name.as_str())
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|extension| extensions.contains(&extension))
+}
+
+/// The directory `steps` name beneath `root`, one component at a time.
+fn beneath<'a>(root: Shared, steps: impl IntoIterator<Item = &'a str>) -> Result<Shared, Unshared> {
+    steps.into_iter().try_fold(root, |within, step| {
+        Ok(within.beneath(SharedName::new(step)?))
+    })
+}
+
+/// The directory Recyclarr keeps a curator's state in: the FNV-1a 64-bit hash of its
+/// address as written, its bytes least significant first, in hex.
+fn state_name(base_url: &str) -> String {
+    let hash = base_url.bytes().fold(FNV.0, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(FNV.1)
+    });
+    hex::encode(hash.to_le_bytes())
 }
 
 /// `value`, where it is a key of letters and digits.

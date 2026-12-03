@@ -17,10 +17,23 @@ pub struct Guidance(&'static str);
 impl Guidance {
     /// Where the file sits, as Recyclarr reads it from inside its container.
     #[must_use]
-    pub const fn path(self) -> &'static str {
+    pub fn path(self) -> String {
+        format!("{WITHIN}/{INCLUDES}/{}", self.0)
+    }
+
+    /// Its name in [`INCLUDES`].
+    #[must_use]
+    pub const fn file(self) -> &'static str {
         self.0
     }
 }
+
+/// Where Recyclarr's configuration directory is, inside its container.
+const WITHIN: &str = "/config";
+
+/// The directory beneath Recyclarr's configuration directory every include the plugin
+/// ships sits in.
+pub const INCLUDES: &str = "includes";
 
 /// What a preset asks the guides for, for the curator of `kind`.
 ///
@@ -30,17 +43,13 @@ impl Guidance {
 pub const fn guidance(kind: Kind, preset: Preset) -> Guidance {
     match (kind, preset) {
         (Kind::Tv, Preset::SpaceSaving | Preset::Balanced | Preset::HighQuality) => {
-            Guidance("/config/includes/sonarr-web-1080p.yml")
+            Guidance("sonarr-web-1080p.yml")
         }
-        (Kind::Tv, Preset::Maximum) => Guidance("/config/includes/sonarr-web-2160p.yml"),
-        (Kind::Movies, Preset::SpaceSaving) => {
-            Guidance("/config/includes/radarr-sqp-1-web-1080p.yml")
-        }
-        (Kind::Movies, Preset::Balanced) => Guidance("/config/includes/radarr-hd-bluray-web.yml"),
-        (Kind::Movies, Preset::HighQuality) => {
-            Guidance("/config/includes/radarr-remux-web-1080p.yml")
-        }
-        (Kind::Movies, Preset::Maximum) => Guidance("/config/includes/radarr-uhd-bluray-web.yml"),
+        (Kind::Tv, Preset::Maximum) => Guidance("sonarr-web-2160p.yml"),
+        (Kind::Movies, Preset::SpaceSaving) => Guidance("radarr-sqp-1-web-1080p.yml"),
+        (Kind::Movies, Preset::Balanced) => Guidance("radarr-hd-bluray-web.yml"),
+        (Kind::Movies, Preset::HighQuality) => Guidance("radarr-remux-web-1080p.yml"),
+        (Kind::Movies, Preset::Maximum) => Guidance("radarr-uhd-bluray-web.yml"),
     }
 }
 

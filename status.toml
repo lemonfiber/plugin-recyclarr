@@ -6,5 +6,6 @@
 # request that changes whether a requirement is met changes its row.
 
 requirement = [
+  { id = "ARCH-R476", state = "partial", evidence = ["src/recyclarr.rs::intended", "src/recyclarr/catalogue.rs::resolved", "src/recyclarr/include.rs::read", "tests/synced.rs::every_preset_is_answered_as_recyclarr_synced_its_include"] },
   { id = "F14-R15", state = "partial", evidence = ["Cargo.toml::lemonfiber-adapter-kit", "Dockerfile", ".github/workflows/release.yml::adapter-release.yml"] },
 ]
