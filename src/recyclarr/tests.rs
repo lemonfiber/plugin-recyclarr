@@ -513,6 +513,13 @@ async fn guides_that_cannot_be_read_are_answered_unreadable_with_why() {
         .join("resources/trash-guides/git/official/docs/json/sonarr");
     let _ = std::fs::rename(guides.join("cf"), linked.0.join("cf-elsewhere"));
     let _ = std::os::unix::fs::symlink(linked.0.join("cf-elsewhere"), guides.join("cf"));
+    let climbing = guided("climbing-guide");
+    put(
+        &climbing,
+        "resources/trash-guides/git/official/metadata.json",
+        r#"{"json_paths": {"sonarr": {"custom_formats": ["docs/../../../outside"],
+            "quality_profiles": [], "custom_format_groups": []}}}"#,
+    );
     let unnamed = guided("unnamed-guide");
     put(
         &unnamed,
@@ -557,6 +564,7 @@ async fn guides_that_cannot_be_read_are_answered_unreadable_with_why() {
         .await
         .starts_with("docs/json/sonarr/cf-groups/broken.json is not a guide file"));
     assert_eq!(why(&linked).await, "cf is a link or not a plain file");
+    assert_eq!(why(&climbing).await, r#"".." is not one plain file name"#);
     assert_eq!(
         why(&unnamed).await,
         "the guides' metadata.json names no sonarr"
