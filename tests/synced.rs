@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use lemonfiber_ports::media::preset::Preset;
 use lemonfiber_ports::media::Kind;
-use lemonfiber_ports::service::{Catalogued, Profiled, Syncing as _};
+use lemonfiber_ports::service::{Catalogued, Failure, Profiled, Syncing as _};
 use recyclarr_adapter::recyclarr::guidance::guidance;
 use recyclarr_adapter::recyclarr::{Recyclarr, CONFIGURATION};
 
@@ -61,18 +61,30 @@ fn repository(path: &str) -> PathBuf {
 
 /// Recyclarr's configuration directory as the plugin ships it, with the recorded guides
 /// in its clone.
-fn configuration() -> Directory {
-    let directory =
-        Directory(std::env::temp_dir().join(format!("recyclarr-synced-{}", std::process::id())));
+fn configuration(name: &str) -> Directory {
+    let directory = Directory(
+        std::env::temp_dir().join(format!("recyclarr-synced-{name}-{}", std::process::id())),
+    );
     let _ = std::fs::remove_dir_all(&directory.0);
     copied(&repository("config/recyclarr"), &directory.0);
     copied(&repository("recordings/recyclarr/files"), &directory.0);
     directory
 }
 
+/// What the core asks of the curator of `which` held to `preset`.
+fn profiled(which: Kind, preset: Preset) -> Profiled {
+    Profiled {
+        which,
+        host: "curator".to_owned(),
+        port: 8989,
+        api_key: "curatorkey".to_owned(),
+        preset,
+    }
+}
+
 #[tokio::test]
 async fn every_preset_is_answered_as_recyclarr_synced_its_include() {
-    let directory = configuration();
+    let directory = configuration("shipped");
     assert!(directory.0.join(CONFIGURATION).is_file());
     let recyclarr = Recyclarr::at(&directory.0);
 
@@ -85,15 +97,7 @@ async fn every_preset_is_answered_as_recyclarr_synced_its_include() {
             .unwrap_or_default();
             let synced: Synced = serde_json::from_slice(&recorded)
                 .unwrap_or_else(|why| unreachable!("{include} was recorded: {why}"));
-            let asked = Profiled {
-                which,
-                host: "curator".to_owned(),
-                port: 8989,
-                api_key: "curatorkey".to_owned(),
-                preset,
-            };
-
-            let answered = recyclarr.intended(&asked).await;
+            let answered = recyclarr.intended(&profiled(which, preset)).await;
 
             let Ok(Catalogued::Read { intended }) = answered else {
                 unreachable!("{include}: {answered:?}");
@@ -133,5 +137,37 @@ async fn every_preset_is_answered_as_recyclarr_synced_its_include() {
                 assert_eq!(answered.get(format), Some(score), "{include}: {format}");
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn guides_or_a_configuration_beside_the_ones_synced_are_never_answered_as_synced() {
+    let providers = configuration("providers");
+    let _ = std::fs::write(
+        providers.0.join("settings.yml"),
+        "resource_providers:\n  - name: mine\n",
+    );
+    let beside = configuration("beside");
+    let _ = std::fs::create_dir_all(beside.0.join("configs"));
+    let _ = std::fs::write(beside.0.join("configs/mine.yml"), "sonarr: {}\n");
+
+    for (directory, said) in [
+        (
+            providers,
+            "settings.yml adds guides beside the official ones",
+        ),
+        (
+            beside,
+            "configs/mine.yml configures Recyclarr beside recyclarr.yml",
+        ),
+    ] {
+        let answered = Recyclarr::at(&directory.0)
+            .intended(&profiled(Kind::Tv, Preset::Balanced))
+            .await;
+
+        assert!(
+            matches!(&answered, Err(Failure::Refused { detail, .. }) if detail == said),
+            "{answered:?}"
+        );
     }
 }
