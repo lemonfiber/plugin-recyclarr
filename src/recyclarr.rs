@@ -263,42 +263,35 @@ impl Recyclarr {
         paths: &[String],
         held: &mut usize,
         most: usize,
-    ) -> Result<Vec<(String, Vec<u8>)>, String> {
+    ) -> Result<Vec<(String, Vec<u8>)>, Unread> {
         let mut read = Vec::new();
         for path in paths {
             let top = beneath(
                 root.clone(),
                 path.split('/').filter(|step| !step.is_empty()),
-            )
-            .map_err(|why| why.to_string())?;
+            )?;
             let mut pending = vec![(top, path.clone())];
             let mut walked = 0;
             while let Some((directory, shown)) = pending.pop() {
                 walked += 1;
                 if walked > most {
-                    return Err(format!("{path} holds more than {most} directories"));
+                    return Err(Unread::Deep {
+                        path: path.clone(),
+                        most,
+                    });
                 }
-                for name in directory.names().await.map_err(|why| why.to_string())? {
+                for name in directory.names().await? {
                     if !extended(&name, &["json"]) {
                         continue;
                     }
-                    let bytes = directory
-                        .read(&name)
-                        .await
-                        .map_err(|why| why.to_string())?
-                        .unwrap_or_default();
+                    let bytes = directory.read(&name).await?.unwrap_or_default();
                     *held += bytes.len();
                     if *held > LARGEST_GUIDES {
-                        return Err(format!(
-                            "the guides are larger than the {LARGEST_GUIDES} bytes read"
-                        ));
+                        return Err(Unread::Larger);
                     }
                     read.push((format!("{shown}/{}", name.as_str()), bytes));
                 }
-                let within = directory
-                    .directories()
-                    .await
-                    .map_err(|why| why.to_string())?;
+                let within = directory.directories().await?;
                 for name in within.into_iter().rev() {
                     let shown = format!("{shown}/{}", name.as_str());
                     pending.push((directory.beneath(name), shown));
@@ -311,30 +304,31 @@ impl Recyclarr {
     /// Each of `files` read as `T`, refused naming the first that is not one.
     fn guides_as<T: serde::de::DeserializeOwned>(
         files: Vec<(String, Vec<u8>)>,
-    ) -> Result<Vec<T>, String> {
+    ) -> Result<Vec<T>, Unread> {
         files
             .into_iter()
-            .map(|(shown, bytes)| {
-                serde_json::from_slice(&bytes)
-                    .map_err(|why| format!("{shown} is not a guide file: {why}"))
+            .map(|(at, bytes)| {
+                serde_json::from_slice(&bytes).map_err(|why| Unread::NotGuide {
+                    at,
+                    why: why.to_string(),
+                })
             })
             .collect()
     }
 
     /// The guides Recyclarr syncs the curator of `which` from, as its clone holds them.
-    async fn guide(&self, which: Kind) -> Result<Guide, String> {
-        let root = beneath(Shared::at(&self.directory), GUIDES).map_err(|why| why.to_string())?;
+    async fn guide(&self, which: Kind) -> Result<Guide, Unread> {
+        let root = beneath(Shared::at(&self.directory), GUIDES)?;
         let metadata = root
-            .read(&SharedName::new(METADATA).map_err(|why| why.to_string())?)
-            .await
-            .map_err(|why| why.to_string())?
-            .ok_or_else(|| format!("the guides' {METADATA} is not there"))?;
+            .read(&SharedName::new(METADATA)?)
+            .await?
+            .ok_or_else(|| Unread::Metadata("is not there".to_owned()))?;
         let mut metadata: Metadata = serde_json::from_slice(&metadata)
-            .map_err(|why| format!("the guides' {METADATA} is not read: {why}"))?;
+            .map_err(|why| Unread::Metadata(format!("is not read: {why}")))?;
         let paths = metadata
             .json_paths
             .remove(section(which))
-            .ok_or_else(|| format!("the guides' {METADATA} names no {}", section(which)))?;
+            .ok_or_else(|| Unread::Metadata(format!("names no {}", section(which))))?;
         let mut held = 0;
         Ok(Guide {
             profiles: Self::guides_as(
@@ -455,6 +449,7 @@ impl Syncing for Recyclarr {
             match self
                 .guide(profiled.which)
                 .await
+                .map_err(|why| why.to_string())
                 .and_then(|guide| resolved(&include, &guide))
             {
                 Ok(intended) => Catalogued::Read {
@@ -627,6 +622,51 @@ fn refused(detail: &str) -> Failure {
     Failure::Refused {
         service: SERVICE.to_owned(),
         detail: detail.to_owned(),
+    }
+}
+
+/// Why the guides were not read, as the catalogue answers it unreadable.
+enum Unread {
+    /// A guide file or a directory on the way to it could not be read.
+    Shared(Unshared),
+    /// The guides' metadata could not be read: what is wrong with it.
+    Metadata(String),
+    /// A guide path holds more directories than are walked.
+    Deep {
+        /// The guide path, as the metadata names it.
+        path: String,
+        /// The most directories walked beneath it.
+        most: usize,
+    },
+    /// The guides held more than [`LARGEST_GUIDES`] bytes.
+    Larger,
+    /// A guide file is not one Recyclarr reads.
+    NotGuide {
+        /// The file, beneath the guides.
+        at: String,
+        /// Why, as the reader says.
+        why: String,
+    },
+}
+
+impl From<Unshared> for Unread {
+    fn from(why: Unshared) -> Self {
+        Self::Shared(why)
+    }
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shared(why) => write!(f, "{why}"),
+            Self::Metadata(said) => write!(f, "the guides' {METADATA} {said}"),
+            Self::Deep { path, most } => write!(f, "{path} holds more than {most} directories"),
+            Self::Larger => write!(
+                f,
+                "the guides are larger than the {LARGEST_GUIDES} bytes read"
+            ),
+            Self::NotGuide { at, why } => write!(f, "{at} is not a guide file: {why}"),
+        }
     }
 }
 

@@ -507,6 +507,12 @@ async fn guides_that_cannot_be_read_are_answered_unreadable_with_why() {
         "resources/trash-guides/git/official/docs/json/sonarr/cf-groups/broken.json",
         "{",
     );
+    let linked = guided("linked-guide");
+    let guides = linked
+        .0
+        .join("resources/trash-guides/git/official/docs/json/sonarr");
+    let _ = std::fs::rename(guides.join("cf"), linked.0.join("cf-elsewhere"));
+    let _ = std::os::unix::fs::symlink(linked.0.join("cf-elsewhere"), guides.join("cf"));
     let unnamed = guided("unnamed-guide");
     put(
         &unnamed,
@@ -550,6 +556,7 @@ async fn guides_that_cannot_be_read_are_answered_unreadable_with_why() {
     assert!(why(&broken_group)
         .await
         .starts_with("docs/json/sonarr/cf-groups/broken.json is not a guide file"));
+    assert_eq!(why(&linked).await, "cf is a link or not a plain file");
     assert_eq!(
         why(&unnamed).await,
         "the guides' metadata.json names no sonarr"
@@ -647,7 +654,7 @@ async fn guides_grown_past_what_is_read_are_answered_unreadable() {
     .await;
 
     assert_eq!(
-        read.err(),
+        read.err().map(|why| why.to_string()),
         Some(format!(
             "the guides are larger than the {} bytes read",
             super::LARGEST_GUIDES
@@ -699,7 +706,7 @@ async fn guides_holding_more_directories_than_are_walked_are_answered_unreadable
     let read = Recyclarr::guide_files(&root, &["docs/json/sonarr/cf".to_owned()], &mut 0, 1).await;
 
     assert_eq!(
-        read.err(),
+        read.err().map(|why| why.to_string()),
         Some("docs/json/sonarr/cf holds more than 1 directories".to_owned())
     );
 }
