@@ -16,16 +16,14 @@ name        = "Recyclarr"
 image       = "ghcr.io/recyclarr/recyclarr"
 digest      = "sha256:3e9c41b9ec29bbf65fe846864058730d321a21f7695d8c0d9437b73e34d50ad9"
 tag         = "8.8.1"
-health      = { kind = "container" }
 criticality = "enhancing"
 memory_mib  = 100
 reaches     = "the community quality-guide repository"
-asks_for    = "Syncs the quality profiles on its own schedule — its own errand, not one anything else here sets off."
+asks_for    = "Syncs the quality profiles at the times its schedule names, runs to completion and exits — its own errand, not one anything else here sets off."
 user_mode   = "uid"
 replaces    = "recyclarr"
-
-[service.env]
-CRON_SCHEDULE = { setting = "recyclarr:cron", default = "@daily" }
+args        = ["sync"]
+schedule    = { setting = "recyclarr:schedule", default = "@daily" }
 
 [[service]]
 id            = "recyclarr-adapter"
@@ -52,9 +50,9 @@ run     = { args = ["--version"] }
 expect  = { exit = 0, stdout_starts_with = "v8.8.1 (" }
 fixture = "recordings/recyclarr/version.json"
 why     = """
-Recyclarr answers nothing over a port: it runs its sync on its own schedule
-and writes quality profiles into the curators it is pointed at. The one
-thing it can be asked is its own program. Run with `--version`, it names the
+Recyclarr answers nothing over a port: it runs its sync at the times its
+schedule names and writes quality profiles into the curators it is pointed
+at. The one thing it can be asked is its own program. Run with `--version`, it names the
 release it was built from, which says the pinned image is Recyclarr at the
 release this manifest names.
 """

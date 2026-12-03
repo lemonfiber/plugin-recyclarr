@@ -52,3 +52,29 @@ fn the_adapter_names_the_image_of_the_recyclarr_it_fronts() {
     assert_eq!(fronted, vec![recyclarr_adapter::adapter::DIGEST.to_owned()]);
     assert_eq!(named, fronted);
 }
+
+#[test]
+fn recyclarr_runs_its_sync_to_completion_at_the_times_its_schedule_names() {
+    let read: Result<lemonfiber_plugin::Manifest, _> = toml::from_str(&manifest());
+    let recyclarr = read.ok().and_then(|manifest| {
+        manifest
+            .services
+            .into_iter()
+            .find(|service| service.id == "recyclarr")
+    });
+    let run = recyclarr.map(|service| {
+        (
+            service.args,
+            service
+                .schedule
+                .map(|schedule| (schedule.setting, schedule.default)),
+        )
+    });
+    assert_eq!(
+        run,
+        Some((
+            Some(vec!["sync".to_owned()]),
+            Some(("recyclarr:schedule".to_owned(), "@daily".to_owned())),
+        ))
+    );
+}

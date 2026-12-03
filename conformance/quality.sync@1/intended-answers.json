@@ -1,0 +1,62 @@
+{
+  "recorded_from": "ghcr.io/recyclarr/recyclarr@sha256:3e9c41b9ec29bbf65fe846864058730d321a21f7695d8c0d9437b73e34d50ad9",
+  "note": "The Balanced television preset asked over Recyclarr's starting files with the guides its clone held at 1a8f42d7 laid over them from recordings/recyclarr/files: the 37 custom formats, the WEB-1080p profile with minimum 0 and cutoff 10000, and every score it gives, are what Recyclarr 8.8.1 synced into a fresh Sonarr from those guides (fixtures/recyclarr-8.8.1/synced/sonarr-web-1080p.json); nothing says when it last synced, so it never ran.",
+  "request": {"method": "POST", "path": "/lemonfiber/quality.sync/v1/intended", "accept": "application/json"},
+  "response": {
+    "status": 200,
+    "headers": {"content-type": "application/json"},
+    "json": {
+      "catalogue": "read",
+      "intended": {
+        "formats": ["AMZN", "ATV", "ATVP", "AV1", "BR-DISK", "Bad Dual Groups", "CC", "DCU", "DSNP", "Extras", "HBO", "HD Streaming Boost", "HMAX", "HULU", "LQ", "LQ (Release Title)", "Language: Not Original", "MAX", "NF", "PCOK", "PLAY", "PMTP", "ROKU", "Repack/Proper", "Repack2", "Repack3", "SHO", "STAN", "SYFY", "UHD Streaming Boost", "Upscaled", "WEB Scene", "WEB Tier 01", "WEB Tier 02", "WEB Tier 03", "iT", "x265 (HD)"],
+        "profiles": [
+          {
+            "cutoff": 10000,
+            "minimum": 0,
+            "name": "WEB-1080p",
+            "scores": [
+              {"format": "AMZN", "score": 75},
+              {"format": "ATV", "score": 75},
+              {"format": "ATVP", "score": 75},
+              {"format": "AV1", "score": -10000},
+              {"format": "BR-DISK", "score": -10000},
+              {"format": "Bad Dual Groups", "score": -10000},
+              {"format": "CC", "score": 75},
+              {"format": "DCU", "score": 75},
+              {"format": "DSNP", "score": 75},
+              {"format": "Extras", "score": -10000},
+              {"format": "HBO", "score": 75},
+              {"format": "HD Streaming Boost", "score": 75},
+              {"format": "HMAX", "score": 75},
+              {"format": "HULU", "score": 75},
+              {"format": "LQ", "score": -10000},
+              {"format": "LQ (Release Title)", "score": -10000},
+              {"format": "Language: Not Original", "score": -10000},
+              {"format": "MAX", "score": 75},
+              {"format": "NF", "score": 75},
+              {"format": "PCOK", "score": 75},
+              {"format": "PLAY", "score": 75},
+              {"format": "PMTP", "score": 75},
+              {"format": "ROKU", "score": 75},
+              {"format": "Repack/Proper", "score": 5},
+              {"format": "Repack2", "score": 6},
+              {"format": "Repack3", "score": 7},
+              {"format": "SHO", "score": 75},
+              {"format": "STAN", "score": 75},
+              {"format": "SYFY", "score": 75},
+              {"format": "UHD Streaming Boost", "score": 75},
+              {"format": "Upscaled", "score": -10000},
+              {"format": "WEB Scene", "score": 1600},
+              {"format": "WEB Tier 01", "score": 1700},
+              {"format": "WEB Tier 02", "score": 1650},
+              {"format": "WEB Tier 03", "score": 1600},
+              {"format": "iT", "score": 75},
+              {"format": "x265 (HD)", "score": -10000}
+            ]
+          }
+        ],
+        "ran": null
+      }
+    }
+  }
+}

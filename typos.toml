@@ -20,4 +20,4 @@ ND = "ND"
 [files]
 # The guides as Recyclarr cloned them: release-group names and regular expressions spelled
 # as the guides spell them.
-extend-exclude = ["fixtures/recyclarr-8.8.1/guides", "recordings/recyclarr/files"]
+extend-exclude = ["recordings/recyclarr/files"]
